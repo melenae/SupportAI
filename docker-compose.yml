@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: supportai
+      POSTGRES_USER: supportai
+      POSTGRES_PASSWORD: supportai
+    ports: ["5432:5432"]
+    volumes: ["supportai-postgres:/var/lib/postgresql/data"]
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    ports: ["6333:6333", "6334:6334"]
+    volumes: ["supportai-qdrant:/qdrant/storage"]
+volumes:
+  supportai-postgres:
+  supportai-qdrant:

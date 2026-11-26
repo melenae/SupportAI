@@ -1,0 +1,8 @@
+{
+  "name": "supportai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start":"node --disable-warning=ExperimentalWarning backend/server.js", "dev":"node --watch --disable-warning=ExperimentalWarning backend/server.js", "test":"node --test", "seed":"node --disable-warning=ExperimentalWarning backend/seed.js"},
+  "engines": {"node": ">=22"}
+}

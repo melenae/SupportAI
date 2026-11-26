@@ -1,0 +1,22 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+const dbPath=process.env.DATABASE_PATH||'backend/data/supportai.db';
+fs.mkdirSync(path.dirname(dbPath),{recursive:true});
+export const db=new DatabaseSync(dbPath);
+db.exec(`PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,name TEXT,email TEXT,company TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS tickets(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),subject TEXT,category TEXT,priority TEXT,status TEXT,assignee TEXT DEFAULT 'AI Agent',handling TEXT DEFAULT 'ai',created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,summary TEXT,escalation_reason TEXT);
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id TEXT REFERENCES tickets(id),sender TEXT,body TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),order_date TEXT,status TEXT,total REAL,payment_status TEXT,provider TEXT,tracking TEXT,eta TEXT,items TEXT);
+CREATE TABLE IF NOT EXISTS subscriptions(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),plan TEXT,status TEXT,renewal_date TEXT,payment_status TEXT);
+CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,filename TEXT,status TEXT DEFAULT 'Ready',category TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY AUTOINCREMENT,document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,section TEXT,content TEXT);
+CREATE TABLE IF NOT EXISTS tool_executions(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id TEXT,tool TEXT,status TEXT,result TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS escalations(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id TEXT,reason TEXT,summary TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,ticket_id TEXT,body TEXT,author TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS returns(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT,reason TEXT,status TEXT DEFAULT 'Requested',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS refunds(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT,amount REAL,reason TEXT,status TEXT DEFAULT 'Pending approval',approved_by TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+CREATE INDEX IF NOT EXISTS ticket_status_idx ON tickets(status); CREATE INDEX IF NOT EXISTS message_ticket_idx ON messages(ticket_id);`);
+export function rows(sql,...args){return db.prepare(sql).all(...args)} export function one(sql,...args){return db.prepare(sql).get(...args)} export function run(sql,...args){return db.prepare(sql).run(...args)}
