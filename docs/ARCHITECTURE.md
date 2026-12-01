@@ -1,47 +1,49 @@
 # Architecture
 
-## Component diagram
-
 ```mermaid
 flowchart LR
-  Operator[Support operator browser] --> SPA[Vanilla JS SPA]
-  SPA --> API[Node HTTP REST API]
-  API --> Agent[Deterministic agent workflow]
-  Agent --> Retrieval[SQLite lexical retrieval]
-  Agent --> Tools[Guarded demo tool branches]
-  API --> DB[(SQLite database)]
-  Retrieval --> DB
-  Tools --> DB
-  Docker[Optional PostgreSQL + Qdrant] -. future adapter .-> API
+  Operator[Authenticated browser] --> UI[Existing JS/CSS SPA]
+  UI --> API[FastAPI REST + session/CSRF]
+  API --> Agent[Agent orchestration + guarded tools]
+  API --> PG[(PostgreSQL / SQLAlchemy)]
+  Agent --> OpenAI[OpenAI SDK: chat + embeddings]
+  Agent --> Qdrant[(Qdrant vector collection)]
+  API --> Extract[PDF/DOCX/TXT/Markdown extraction]
+  Extract --> PG
+  Extract --> OpenAI
+  Extract --> Qdrant
 ```
 
-## Data flow
+## Runtime flow
 
-The browser calls the same-origin `/api/v1` REST API. The server validates the request, applies service logic, and reads/writes SQLite. Ticket details join customer context, messages, notes, sources, and tool records. Document uploads currently accept pasted text as JSON, which is chunked and persisted locally.
+The same-origin SPA signs in through `/api/v1/auth/login`; the API sets a server-side session token in an HttpOnly cookie and provides a CSRF token. All application endpoints require a valid session. Role dependencies separately protect administrator operations. SQLAlchemy async sessions connect to PostgreSQL. Alembic owns schema changes; demo data is an explicit CLI task.
+
+## Ingestion and retrieval
+
+An administrator uploads a supported document. The API validates type/size, extracts text, chunks it near 900 characters with 150-character overlap, obtains `text-embedding-3-small` vectors in bounded batches, writes chunk metadata to PostgreSQL, and upserts vectors and evidence payload to Qdrant. Document state tracks processing, ready, or failed. Deletion removes Qdrant points before deleting metadata. Search embeds the query and asks Qdrant for similarity-ranked chunks with optional category filter. Citations are derived only from returned payloads.
 
 ## Agent lifecycle
 
 ```mermaid
 sequenceDiagram
-  participant C as Customer message
-  participant A as Agent workflow
-  participant R as Local retrieval
-  participant T as Demo tools
-  participant D as SQLite
-  C->>A: Process ticket
-  A->>D: Check ticket ownership and latest context
-  A->>R: Search policy chunks
-  R-->>A: Ranked chunks with scores
-  A->>T: Invoke permitted deterministic action
-  T->>D: Validate and record result
-  A->>D: Save classification, response, sources, escalation
-  A-->>C: Structured result
+  participant O as Operator
+  participant A as FastAPI agent
+  participant P as PostgreSQL
+  participant Q as Qdrant
+  participant L as OpenAI
+  O->>A: Process ticket
+  A->>P: Check ticket owner and recent messages
+  A->>L: Embed customer question
+  A->>Q: Vector search with metadata filter
+  Q-->>A: Ranked chunks and evidence payload
+  A->>L: Structured response + bounded tool definitions
+  L-->>A: Tool call or validated result
+  A->>P: Validate tool access; save actions and response
+  A-->>O: Classification, evidence, decision, response
 ```
 
-## Database entities
+## Persistence and boundaries
 
-SQLite tables: `customers`, `tickets`, `messages`, `orders`, `subscriptions`, `documents`, `chunks`, `tool_executions`, `escalations`, `notes`, `returns`, `refunds`, and `settings`. Foreign keys cover customer/ticket and document/chunk relationships. Order line items are stored as JSON on the order record; there is no separate user or order-item table.
+PostgreSQL tables include users, web sessions, customers, tickets, messages, orders, subscriptions, knowledge documents/chunks, tool executions, escalations, internal notes, return requests, refund requests, and agent settings. Embedding vectors are not stored in PostgreSQL. Qdrant stores vectors and retrieval payload; PostgreSQL stores stable point IDs and document metadata.
 
-## Integration boundaries
-
-There is no external LLM, embedding, payment, email, authentication, or Qdrant integration in this runnable version. `docker-compose.yml` can start PostgreSQL and Qdrant for future integration. OpenAPI is not generated; endpoint examples are maintained in [API.md](API.md).
+The one-time SQLite importer preserves the existing MVP's demo records. It does not delete or modify the source database and refuses to duplicate into a target that already contains customers. OpenAI and Qdrant are external integration boundaries; mock AI and SQLite are used only for tests.

@@ -1,39 +1,36 @@
-# API reference
+# API
 
-Base path: `/api/v1`. Requests and responses use JSON. Unexpected server failures return `{ "error": "Internal server error", "message": "…" }`; validation failures use 422, missing records 404, and ownership conflict 409.
+Base URL: `/api/v1`. JSON requests/responses except multipart knowledge-document upload. FastAPI serves generated OpenAPI at `/docs` and `/openapi.json`. All API operations require a valid operator/admin session except `GET /health` and `POST /auth/login`.
 
-## Main routes
+## Authentication
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | Service and DB mode |
-| GET | `/dashboard` | Persisted ticket counts, categories, recent cases |
-| GET/POST | `/tickets` | List/filter or create ticket |
-| GET/PATCH | `/tickets/{id}` | Ticket details or status/priority/assignee/handling update |
-| GET/POST | `/tickets/{id}/messages` | Conversation history or operator/customer message |
-| POST | `/tickets/{id}/notes` | Add internal note |
-| POST | `/tickets/{id}/take-over`, `/resume-ai`, `/escalate` | Handoff controls |
-| POST | `/agent/process-ticket` | Run local agent against ticket |
-| GET/PATCH | `/agent/config` | Read/update demo agent settings |
-| GET/POST | `/knowledge/documents` | List or ingest pasted text |
-| GET/DELETE | `/knowledge/documents/{id}` | Inspect chunks or delete document |
-| POST | `/knowledge/search` | Search relevant local chunks |
-| GET | `/customers`, `/customers/{id}`, `/customers/{id}/orders` | Customer records |
-| GET | `/orders/{id}` | Order detail |
-| POST | `/refunds` | Create pending demo refund |
-| POST | `/refunds/{id}/approve`, `/reject` | Record operator decision |
-| GET | `/analytics/overview` | Persisted analytics aggregates |
+- `POST /auth/login` — `{ "email":"operator@example.com", "password":"…" }`; returns user and CSRF token, sets HttpOnly session cookie.
+- `GET /auth/me` — returns current user and CSRF token.
+- `POST /auth/logout` — revokes session; requires matching `X-CSRF-Token`.
+- Unsafe methods require the CSRF cookie/header pair. Anonymous requests return 401; disallowed role returns 403.
 
-## Examples
+## Tickets and agent
 
-Create ticket: `POST /api/v1/tickets` with `{ "customer_id":"c1", "subject":"Delivery update", "message":"Where is my order NT-2401?" }`.
+- `GET/POST /tickets` — filter with `status`, `category`, `priority`, `handling`, `assignee`; pagination via `limit` and `offset`. Create body: `{ "customer_id":"c1", "subject":"Delivery", "message":"Where is order NT-2401?" }`.
+- `GET/PATCH /tickets/{id}` — retrieve context or change status, priority, assignee.
+- `GET/POST /tickets/{id}/messages`; `POST /tickets/{id}/notes`.
+- `POST /tickets/{id}/take-over`, `/resume-ai`, `/escalate`.
+- `POST /agent/chat` or `/agent/process-ticket` with `{ "ticket_id":"TKT-01042", "message":"…" }`; returns structured classification, response, retrieved sources, tools, and escalation decision.
+- `GET/PATCH /agent/config` — read workspace configuration; admin-only changes.
 
-Process a ticket: `POST /api/v1/agent/process-ticket` with `{ "ticket_id":"TKT-01042", "message":"Where is order NT-2401?" }`. Response includes intent, category, priority, confidence, response, sources, tools used, escalation flag/reason, and summary.
+## Knowledge
 
-Search: `POST /api/v1/knowledge/search` with `{ "query":"return within 30 days", "top_k":5 }`.
+- `GET /knowledge/documents`; `GET/DELETE /knowledge/documents/{id}`.
+- `POST /knowledge/documents` — multipart fields `file` (PDF/DOCX/TXT/Markdown), optional `title`, optional `category`; admin only. 413 indicates upload too large, 415 unsupported extension, 422 extraction failure, 503 unavailable OpenAI/Qdrant.
+- `POST /knowledge/search` — `{ "query":"return window", "top_k":5, "category":"Returns" }`; returns Qdrant payloads with similarity scores.
 
-Refund: `POST /api/v1/refunds` with `{ "order_id":"NT-2401", "amount":10, "reason":"Customer request" }`. The result is pending approval and marked `demo_only`.
+## Customer, orders, refunds, analytics, users
 
-## Validation and limitations
+- `GET /customers`, `/customers/{id}`, `/customers/{id}/orders`; `GET /orders/{id}`.
+- `POST /refunds` — create pending demo request; amount must be positive and no greater than order total.
+- `POST /refunds/{id}/approve` or `/reject` — admin only; one decision per pending request.
+- `GET /analytics/overview`, `/tickets`, `/ai-performance`, `/tool-usage` — current persisted aggregates.
+- `GET/POST /users` — admin only; new account requires email, name, role (`operator` or `admin`) and a 14-character minimum password.
+- `GET /health` — public status for API and PostgreSQL.
 
-Ticket creation requires an existing `customer_id`, `subject`, and `message`. Knowledge ingestion requires a title, text, and a supported filename extension. Refund amount must be positive and no more than the order total. This is a compact MVP API: it does not currently provide generated OpenAPI schemas, auth, general pagination, or every endpoint in the original product specification.
+Errors use HTTP status codes and FastAPI validation details; unexpected failures return a generic JSON message without leaking stack traces or secret values. Session expiry returns 401 and invalid CSRF returns 403.

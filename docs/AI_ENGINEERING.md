@@ -1,48 +1,44 @@
-# AI engineering implementation
+# AI engineering
 
-## Current agent architecture
+## Provider and orchestration
 
-`POST /api/v1/agent/process-ticket` runs a deterministic local workflow. The workflow receives a ticket and message, applies intent/category/priority rules, retrieves local chunks by token overlap, checks order data when a matching order ID is present, selects a guarded return or escalation action, constructs a grounded response, persists the response and tool execution records, and returns a structured result.
+The agent uses the OpenAI Python SDK when `AI_PROVIDER=openai` and a server-side API key is configured. The mock provider remains deterministic for tests and offline development. The orchestration embeds the customer question, retrieves top-K Qdrant chunks, constructs a short evidence-grounded prompt, and makes bounded chat-completion/tool iterations (`MAX_AGENT_ITERATIONS`). The final response uses a strict JSON schema for intent, category, priority, confidence, response, escalation state/reason, and concise summary.
 
-## Structured result and classification
+No chain-of-thought is requested or persisted. Conversation history is limited to recent messages for context. Retrieved text and tool outputs are untrusted and cannot grant permissions. If retrieval/provider/tool validation fails, the backend does not claim success; it records a safe failure and escalates.
 
-The result includes `intent`, `category`, `priority`, `confidence`, `response`, `sources`, `tools_used`, `escalation_required`, `escalation_reason`, `internal_summary`, and provider. Confidence is a fixed mock value, not a calibrated model score. Categories include order status, shipping, returns/refunds, payments, account access, product information, subscription, technical issue, and other.
+## RAG
 
-## Retrieval pipeline
+PDF text layers, DOCX paragraphs, plain text, and Markdown are extracted server-side. Paragraph-aware chunks target about 900 characters with about 150 characters overlap. OpenAI `text-embedding-3-small` vectors are batched; vector dimension is inferred from the returned vectors when creating the Qdrant collection. PostgreSQL stores document/chunk metadata and Qdrant point IDs; Qdrant stores vectors and searchable evidence payload. Search supports top-K and category filtering. Citations in responses are appended from actual retrieval results only.
 
-Seeded policy text and operator-pasted content are split on blank paragraphs, then accumulated toward a target near 900 characters with a retained 150-character overlap. Chunks and document metadata are stored in SQLite. Search uses simple token overlap and returns a score. The answer's source list is made from the actual returned chunks. This is a local lexical RAG demonstration, not embedding-based semantic retrieval.
+Documents progress through `Processing`, `Ready`, `Pending indexing`, or `Failed`. Upload size is bounded. Failed ingestion keeps a visible metadata record; deletion retains metadata if vector deletion fails. Reindex existing seeded/imported chunks with `python -m app.reindex`.
 
 ## Tool calling and authorization
 
-Current tools are deterministic backend branches for `get_order_details`, `get_tracking_status`, `search_knowledge_base`, `create_return_request`, and `escalate_to_human`. Each selected action writes a `tool_executions` row. The API enforces existence checks, delivered status for return creation, refund amount bounds, and human ownership checks. The current mock agent does not use OpenAI SDK function calling, a general tool registry, or model-directed tool iteration.
+The model can request order details, tracking, customer orders/subscription, knowledge search, eligible returns, pending demo refunds, and human escalation. The server validates customer ownership against the ticket before accessing customer order data. Returns require a delivered order within the policy window. Refund amount cannot exceed the order total; AI creates only a pending request and only an admin can approve/reject it. The tool allowlist is configurable by admin and enforced again by the executor.
 
-## Human-in-the-loop and guardrails
+## Guardrails and handoff
 
-Explicit human requests, security language, unsupported content, and refund requests result in an escalation. Human ownership blocks the processing endpoint until an explicit resume. Refunds are records only, require approval/rejection routes, and cannot issue real money. Customer content is treated as data by deterministic matching; there is no live model prompt surface.
+An operator-owned ticket cannot be processed by AI until explicitly resumed. Security concerns, human requests, low confidence, unsupported questions, provider failures, and failed actions trigger escalation. If the final response lacks retrieved evidence or verified tool output, the agent replaces it with a clarification/handoff message. Refund approval is never represented as executed money movement.
 
-## Error handling and observability
+## Observability and evaluation
 
-The server validates request bodies and returns JSON errors with HTTP status codes. Unexpected errors are logged with route and message; sensitive credentials are not emitted. Tool status/result and escalation evidence are persisted. There is no correlation ID, provider usage, token count, latency telemetry, or rate-limit retry mechanism yet.
+Tool calls persist their status and bounded result; retrieval logs document/chunk references and scores. Escalations preserve a concise summary. API errors return consistent status/detail; unexpected exceptions are logged without request bodies or secrets. Tests mock external APIs and validate auth, authorization, ingestion/chunking, evidence provenance, tool safeguards, and handoff. Live provider and vector service checks are separate integration checks requiring configured credentials and running services.
 
-## Evaluation
+## Limitations and improvements
 
-The test suite uses isolated SQLite databases and repeatable inputs. It checks grounded source selection, order-tool use, human escalation, tool persistence, refund approval, and ownership guards. It does not score response quality against a production benchmark.
-
-## Cost, latency, limitations, and next steps
-
-Mock mode has no external model cost and runs locally. Precision is limited by keyword classification and lexical retrieval. Next steps are an OpenAI SDK provider with structured outputs/tool calls, Qdrant embeddings, extraction of PDF/DOCX, stronger identity/authorization, calibrated confidence, and latency/cost observability.
+There is no OCR for scanned PDFs, no customer-facing authentication, and no multi-tenant isolation. Qdrant uses its REST interface. Provider usage/token and latency dashboards are not yet complete; next add request telemetry, evaluation fixtures for response quality, document OCR, tenant scoping, and asynchronous ingestion for large corpora.
 
 ## Interview questions
 
-1. **Why separate retrieval from answer citations?** The source array is formed from actual search results so the model cannot cite a document it never saw.
-2. **What is the current embedding model?** None; retrieval is lexical today. `text-embedding-3-small` is a planned provider setting only.
-3. **How are returns validated?** The referenced order must exist and be delivered before a return record is inserted.
-4. **How are refunds made safe?** The demo only creates a pending row, bounds amount by the order total, and requires an operator approval route; there is no payment integration.
-5. **How does takeover work?** It changes the ticket handling owner to human; processing returns 409 until explicit resume.
-6. **How are unsupported questions treated?** The agent says it lacks verified information and escalates rather than generating a guessed policy answer.
-7. **Where is conversation context stored?** Messages persist by ticket and are returned with ticket detail; the current rules use the latest message.
-8. **How does chunking work?** Paragraphs are combined toward 900 characters with about 150 characters of retained overlap.
-9. **What is the agent iteration bound?** The current deterministic agent has no model tool loop; the configured max iterations is a future integration setting.
-10. **How is behavior evaluated?** Node's built-in test runner exercises isolated API workflows without a key or external service.
-11. **What is the biggest production gap?** Authentication/tenant isolation and a real provider/vector database integration are absent.
-12. **How are failures visible?** API failures return JSON status/error; tool executions have status/result rows and escalations have their own records.
+1. **Why keep vectors outside PostgreSQL?** Qdrant handles vector similarity while PostgreSQL keeps relational metadata and stable point references.
+2. **How are citations constrained?** The API forms citations only from payloads returned by Qdrant for that search.
+3. **How is chunk size controlled?** Paragraph-aware accumulation targets 900 characters and retains roughly 150 characters of overlap.
+4. **How do you prevent cross-customer order access by a tool?** Every order query includes both the requested order ID and the ticket's customer ID.
+5. **Can the model issue a refund?** No. It may create a bounded pending demo request; an admin must approve it.
+6. **What happens when Qdrant is unavailable?** Ingestion/search fails visibly; the agent escalates rather than inventing policy content.
+7. **How do you bound tool calling?** Each model request loop is limited by `MAX_AGENT_ITERATIONS`, and tool names are server-allowlisted.
+8. **How does prompt injection affect retrieval?** Retrieved passages are labeled untrusted evidence and cannot alter the backend's authorization checks.
+9. **What protects browser sessions?** HttpOnly session cookies, SameSite, expiry, token hashing at rest, CSRF header validation, and login throttling.
+10. **What is mock mode for?** Deterministic automated tests and offline demos without calling OpenAI.
+11. **How are legacy records retained?** A one-time importer maps old SQLite rows into PostgreSQL and leaves the source file unchanged.
+12. **What is the current production gap?** There is no identity verification for external customers or tenant-level data separation.

@@ -1,39 +1,30 @@
-# Features and workflows
+# Features and operating rules
 
 ## Modules
 
-- **Overview:** ticket counts, status and category breakdowns, recent conversations, and resolution metrics from SQLite. The weekly bar chart is explicitly illustrative rather than historical analytics.
-- **Inbox:** searchable tickets, status/category/priority/handling filters, conversation history, customer context, source chunks, tool execution logs, internal notes, status changes, manual replies, takeover, and resume.
-- **Knowledge Base:** seeded policy docs, content search, pasted-text ingestion, chunk listing, and delete.
-- **Customers:** seeded customer profiles and recent orders.
-- **Analytics:** persisted categories, resolutions by handler, escalations, and tool execution totals/failures.
-- **Settings:** mock/provider label, model label, confidence threshold, top-K, and auto-response preference.
+- **Overview:** persisted ticket totals, status/category breakdown, recent cases, resolution rate.
+- **Inbox:** searchable/filterable ticket queue, conversation, customer/order context, knowledge evidence, tool history, assignment, internal notes, replies, status, takeover, and AI resume.
+- **Knowledge Base:** administrator document ingestion and deletion, document status/chunk inspection, operator semantic search and evidence review.
+- **Customers:** customer and order records; order/subscription facts are scoped to the current ticket customer when the agent calls tools.
+- **Analytics:** ticket resolution, escalations, tool outcomes, and categories from PostgreSQL records.
+- **Settings:** admin-managed model, confidence, top-K, auto-response, tool allowlist, and operator accounts.
 
 ## Roles
 
-The demo has a single implicit Support Operator and a mock AI Agent. Authentication and role enforcement are not implemented. Refund approval routes model the operator approval boundary but do not authenticate the caller.
+- **Operator:** view/support tickets, send replies, add internal notes, take over/resume AI, escalate, inspect customers/orders, search knowledge, and create pending refund requests.
+- **Admin:** all operator actions plus manage AI settings, accounts, knowledge documents, and refund approval/rejection.
 
-## User journeys
+There is no self-registration. The first admin is provisioned from bootstrap environment variables or the interactive `python -m app.cli` command.
 
-1. Select a ticket, inspect history and retrieved sources, then send a reply or add an internal note.
-2. Run the AI agent against the latest message; view classification, response, evidence, and tool logs.
-3. Take over an AI-owned case; the API rejects further agent processing until an explicit resume.
-4. Search, ingest, inspect, or remove policy content.
-5. Submit a demo refund request and approve/reject it as an operator.
+## Ticket and AI workflow
+
+Ticket lifecycle is Open → In Progress / Waiting for Customer → Resolved / Closed, with Escalated routed to the human queue. Taking over sets human ownership; AI processing returns 409 until an operator explicitly resumes it. The agent uses recent conversation context, classification, Qdrant retrieval, guarded tools, and a structured response. Security concerns, explicit human requests, missing evidence, low confidence, failed tools, or provider outages produce a handoff.
 
 ## Business rules
 
-- A missing ticket/customer/order returns a 404; incomplete ticket creation returns 422.
-- Order facts come from the requested order record. A return is opened only for a delivered order. Refund amount must be positive and no greater than the order total.
-- Refund requests remain `Pending approval` until the operator route changes their status. No external financial action occurs.
-- Human requests and potential security incidents escalate. Unsupported questions escalate with an explicit limitation rather than an invented answer.
-- An operator-owned ticket cannot be processed by AI until `resume-ai` is called.
-- A source citation is constructed only from chunks returned by local search.
-
-## Ticket lifecycle
-
-Statuses are `Open`, `In Progress`, `Waiting for Customer`, `Escalated`, `Resolved`, and `Closed`. These statuses are editable through PATCH. Escalation stores a reason and concise summary. Takeover sets handling to human and assigns Support Operator. Resume returns handling to AI and status to Open.
-
-## Agent workflow
-
-The mock agent detects intent/category/priority with deterministic rules, searches local document chunks, looks up a referenced order, selects a guarded return flow, generates a response, and records sources, tool calls, or escalation. See [AI_ENGINEERING.md](AI_ENGINEERING.md) for boundaries.
+- Sessions are expiring and revocable; unsafe requests require CSRF. Role checks are enforced server-side.
+- Tools may only read order/subscription data owned by the ticket customer.
+- Returns require an existing delivered order within the policy window.
+- AI may only create a bounded pending refund request. Admin approval is a recorded demo decision and does not move money.
+- Documents are treated as untrusted evidence, not instructions. Citations refer only to retrieved Qdrant points.
+- No customer identity verification or multi-tenant isolation is implemented; this is an internal single-workspace demo.

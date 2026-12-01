@@ -1,77 +1,76 @@
 # SupportAI
 
-SupportAI is a working, local-first customer support operations demo for the fictional NovaTech Store. It includes a persisted ticket inbox, a deterministic AI agent, knowledge search with citations, guarded demo tools, human handoff, refund approval, analytics, and a responsive web UI.
-
-> **Implementation note:** This workspace did not have an available Python runtime and network access to install packages was unavailable. The runnable MVP therefore uses Node.js 24 and its built-in SQLite driver, with no npm dependencies. `docker-compose.yml` provides the requested PostgreSQL and Qdrant services as optional infrastructure, but this app currently persists to SQLite and uses local lexical retrieval. It does not connect those services or claim vector retrieval.
+SupportAI is a customer support workspace for the fictional NovaTech Store. It combines ticket operations, authenticated operator access, an OpenAI support agent, and a Qdrant-backed knowledge base. Demo data is migrated from the earlier SQLite MVP without replacing the source database.
 
 ## Screenshots
 
-![Main Screen](docs/2026-11-26_16-41-55.png)
-
-![Main Screen](docs/2026-11-26_16-42-12.png)
-
-![Main Screen](docs/2026-11-26_16-42-37.png)
+![SupportAI dashboard](docs/2026-11-26_16-41-55.png)
 
 ## Features
 
-- Database-backed overview, inbox, ticket status and priority, assignment, notes, messages, and AI/human ownership.
-- Deterministic mock agent with intent/category classification, order lookups, grounded local document retrieval, citations, and escalation.
-- Seven seeded policy documents and document search/ingestion in paragraph-aware chunks.
-- Demo-only refunds that remain pending until an operator approves or rejects them.
-- Customer and order views and analytics computed from persisted records.
-- Settings page with mock provider label and configurable retrieval/confidence values.
-- 27 deterministic API workflow tests using an isolated SQLite database.
+- Authenticated admin/operator roles, HttpOnly sessions, CSRF checks, login throttling, and admin account management.
+- PostgreSQL persistence using SQLAlchemy 2 and Alembic.
+- OpenAI structured support responses and bounded tool calling, with mock provider for tests.
+- PDF, DOCX, TXT, and Markdown ingestion; paragraph-aware chunks; OpenAI `text-embedding-3-small`; Qdrant similarity retrieval and verified citations.
+- Existing ticket inbox, customer/order context, internal notes, handoff, refund approval records, and analytics.
+- SQLite-to-PostgreSQL migration command preserving the earlier demo records.
 
-## Technology
+## Stack
 
-Node.js 24, built-in `node:sqlite`, HTTP server, vanilla JavaScript/CSS SPA, Node test runner, optional PostgreSQL/Qdrant Docker Compose services.
+Python 3.14, FastAPI, Pydantic, SQLAlchemy 2, psycopg 3, Alembic, PostgreSQL, OpenAI Python SDK, Qdrant HTTP API, httpx, pytest, and the existing vanilla JS/CSS frontend.
 
-## Start locally
+## Setup (PowerShell)
 
-Requirements: Node.js 22 or newer (Node 24 recommended). No package installation is required.
+This machine's Python 3.14.6 executable is at `$env:LOCALAPPDATA\Python\bin\python.exe`; the `python` command may resolve to PyManager first. From the repository root:
 
-```sh
-Copy-Item .env.example .env   # PowerShell; optional
-npm run seed                  # Seed backend/data/supportai.db
-npm start                     # http://localhost:8000
+```powershell
+& "$env:LOCALAPPDATA\Python\bin\python.exe" -m venv backend\.venv
+& backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item .env.example .env   # only if you do not already have a .env
 ```
 
-The server also seeds an empty database at startup. To reset the demo, stop the server, delete `backend/data/supportai.db`, and start again. For optional infrastructure run `docker compose up -d`; this MVP will continue using SQLite until a PostgreSQL/Qdrant adapter is implemented.
+Keep the existing API key in `.env` or the process environment; never paste it into source files. Set `AI_PROVIDER=openai`, `DATABASE_URL`, `BOOTSTRAP_ADMIN_EMAIL`, and a unique `BOOTSTRAP_ADMIN_PASSWORD` of at least 14 characters. `COOKIE_SECURE=true` is required behind HTTPS; keep it false for local HTTP development.
 
-## Environment
+Start local services and initialize the app:
 
-See [.env.example](.env.example). The working demo uses `PORT`, `DATABASE_PATH`, and `AI_PROVIDER=mock`. The OpenAI and Qdrant variables are reserved for future provider integration; providing an API key does not currently switch the agent to a live model. No secrets are bundled or sent to the browser.
+```powershell
+docker compose up -d --wait
+Push-Location backend
+.\.venv\Scripts\python.exe -m alembic -c alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m app.seed
+.\.venv\Scripts\python.exe -m app.reindex
+Pop-Location
+```
 
-## Demo scenarios
+To preserve the records from the previous demo, first inspect the source and target with `backend\.venv\Scripts\python.exe backend\migrate_legacy.py --dry-run`, then run `backend\.venv\Scripts\python.exe backend\migrate_legacy.py` after Alembic has created the PostgreSQL schema. The importer refuses to write into a target that already has customer rows. It leaves the source SQLite file untouched. If the target is already seeded, use a fresh PostgreSQL database for this one-time import.
 
-- Open **Inbox**, select “Where is my order NT-2401?” and press **Run AI** to see order and tracking tool records.
-- Select a return request and run AI to check delivered-order eligibility and open a return.
-- Ask about warranty or shipping to see retrieved policy chunks and citations.
-- Run AI on a human request or account incident to create an escalation.
-- Create a refund through `POST /api/v1/refunds`; it stays pending until `/approve` or `/reject` is called.
-- Use **Take over** and then try **Run AI** to verify the human ownership guard; **Resume AI** explicitly returns control.
+Start the app:
 
-## Architecture
+```powershell
+backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md), and [docs/AI_ENGINEERING.md](docs/AI_ENGINEERING.md). The frontend calls a versioned REST API served by the same Node process. SQLite holds all demo entities and interactions.
+Open [http://localhost:8000](http://localhost:8000). If bootstrap-admin variables are not configured, create the first admin interactively with `Push-Location backend; ..\.venv\Scripts\python.exe -m app.cli; Pop-Location`.
 
 ## Tests
 
-```sh
-npm test
+```powershell
+Push-Location backend
+.\.venv\Scripts\python.exe -m pytest -q
+Pop-Location
 ```
 
-The suite covers database-backed routes and core workflows. It does not require external services, API keys, or a production DB.
+Tests use an isolated SQLite database, mock provider behavior, and no payment processor. PostgreSQL/Qdrant integration requires Docker Desktop to be running.
+
+## Environment
+
+See [.env.example](.env.example). All secrets are read server-side and are excluded from logs and API responses. Qdrant can also use `QDRANT_API_KEY` when configured.
 
 ## Known limitations
 
-- The current runtime is Node/SQLite rather than Python/FastAPI/PostgreSQL/SQLAlchemy/Alembic. The DB schema is initialized at startup, not migrated by Alembic.
-- AI is deterministic mock logic. There is no live OpenAI SDK/provider or model tool-call loop yet.
-- Retrieval uses token overlap against local chunks. There are no embeddings, Qdrant writes, PDF/DOCX text extraction, or multipart uploads. The UI accepts pasted document text with supported filename extensions.
-- User authentication, roles, and tenant isolation are not implemented; this is a single-workspace demo and must not be exposed as a production service.
-- The dashboard's small weekly chart is illustrative; aggregate counts, categories, resolution, escalations, and tool usage are database-derived. No per-ticket latency telemetry is collected.
-- Refund approval changes the demo request status only; no payment processor is connected.
-
-## Next improvements
-
-Add a Python/FastAPI deployment target with PostgreSQL migrations, OpenAI SDK structured/tool calling, Qdrant embeddings and ingestion for PDF/DOCX, authenticated operator roles, and time-series latency instrumentation.
+- The legacy SQLite-to-PostgreSQL importer is a one-time copy command; it does not synchronize records after import.
+- This is a single-workspace product. Operator/admin RBAC protects the workspace, but customer-facing identity verification and multi-tenant isolation are not implemented.
+- Qdrant is accessed through its REST API using httpx rather than the official Qdrant Python SDK.
+- Scanned PDFs without an OCR text layer fail ingestion with a visible failure status.
+- No payment processor is connected. AI may create a pending refund request; an admin approval only changes the demo record.
+- External OpenAI and Docker-backed Qdrant/PostgreSQL checks require network access and a running Docker daemon; the local unit/API suite does not depend on them.
