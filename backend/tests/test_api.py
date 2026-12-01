@@ -31,12 +31,12 @@ async def test_admin_only_document_upload_and_delete(admin_client,operator_clien
 
 @pytest.mark.asyncio
 async def test_admin_document_ingestion_persists_file_and_chunks(admin_client):
-    from app.models import KnowledgeChunk
-    async def fake_ingest(db,doc,content):
-        doc.status='Ready';db.add(KnowledgeChunk(id='fake-chunk',document_id=doc.id,section='Overview',content=content,qdrant_point_id='fake-point',chunk_index=0));await db.flush()
-    with patch('app.routers.api.ingest_document',new=AsyncMock(side_effect=fake_ingest)):
+    vectors=AsyncMock(return_value=[[0.2,0.3]]);upsert=AsyncMock()
+    with patch('app.services.rag.embeddings',new=vectors),patch('app.services.rag.qdrant_upsert',new=upsert):
         r=await admin_client.post('/api/v1/knowledge/documents',files={'file':('shipping.md',b'Shipping takes 3 days.','text/markdown')},data={'title':'Shipping'})
     assert r.status_code==201 and r.json()['chunks']==1
+    point=upsert.await_args.args[0][0]
+    assert point['payload']['title']=='Shipping' and point['payload']['content']=='Shipping takes 3 days.'
 
 @pytest.mark.asyncio
 async def test_config_rejects_invalid_confidence(admin_client):
@@ -106,9 +106,11 @@ async def test_order_tool_does_not_disclose_another_customers_order(admin_client
 async def test_vector_search_applies_category_filter():
     from app.services import rag
     class FakeDB:pass
-    with patch('app.services.rag.embeddings',new=AsyncMock(return_value=[[0.1,0.2]])),patch('app.services.rag.qdrant_search',new=AsyncMock(return_value=[])) as q:
-        await rag.search_knowledge(FakeDB(),'return policy',top_k=3,category='Returns')
+    payload={'title':'Returns Policy','section':'Eligibility','content':'Returns accepted in 30 days.'}
+    with patch('app.services.rag.embeddings',new=AsyncMock(return_value=[[0.1,0.2]])),patch('app.services.rag.qdrant_search',new=AsyncMock(return_value=[{'payload':payload,'score':.84}])) as q:
+        result=await rag.search_knowledge(FakeDB(),'return policy',top_k=3,category='Returns')
     q.assert_awaited_once_with([0.1,0.2],3,'Returns')
+    assert result==[{**payload,'score':.84}]
 
 @pytest.mark.asyncio
 async def test_cross_origin_unsafe_request_is_rejected(admin_client):

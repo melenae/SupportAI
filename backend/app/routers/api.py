@@ -1,5 +1,6 @@
 import json,uuid,re
 import logging
+from fastapi.concurrency import run_in_threadpool
 from datetime import datetime,timezone
 from pathlib import Path
 from fastapi import APIRouter,Depends,HTTPException,UploadFile,File,Form,Request
@@ -258,19 +259,20 @@ async def list_users(_=admin,db:AsyncSession=Depends(get_db)):
     users=(await db.scalars(select(User).order_by(User.email))).all();return [UserOut.model_validate(u) for u in users]
 
 @router.post('/users',status_code=201)
-async def create_user(data:dict,user:User=admin,db:AsyncSession=Depends(get_db)):
-    email=str(data.get('email','')).lower();password=str(data.get('password',''));name=str(data.get('name','')).strip();role=data.get('role','operator')
-    if '@' not in email or len(password)<14 or not name or role not in {'admin','operator'}:raise HTTPException(422,'Provide valid email/name, a 14+ character password, and admin/operator role')
+async def create_user(data:UserCreate,user:User=admin,db:AsyncSession=Depends(get_db)):
+    email=data.email.lower();password=data.password;name=data.name.strip();role=data.role
+    if not name:raise HTTPException(422,'Name cannot be blank')
     if await db.scalar(select(User).where(User.email==email)):raise HTTPException(409,'Email already registered')
-    u=User(id=str(uuid.uuid4()),email=email,name=name,password_hash=hash_password(password),role=role,is_active=True);db.add(u);await db.commit();await db.refresh(u);return UserOut.model_validate(u)
+    password_hash=await run_in_threadpool(hash_password,password)
+    u=User(id=str(uuid.uuid4()),email=email,name=name,password_hash=password_hash,role=role,is_active=True);db.add(u);await db.commit();await db.refresh(u);return UserOut.model_validate(u)
 
 @router.patch('/users/{user_id}')
 async def patch_user(user_id:str,data:UserPatch,actor:User=admin,db:AsyncSession=Depends(get_db)):
     target=await db.get(User,user_id)
     if not target:raise HTTPException(404,'User not found')
     patch=data.model_dump(exclude_none=True)
-    if target.id==actor.id and patch.get('is_active') is False:raise HTTPException(409,'You cannot deactivate your own account')
+    if target.id==actor.id and (patch.get('is_active') is False or patch.get('role')=='operator'):raise HTTPException(409,'You cannot disable or demote your own account')
     password=patch.pop('password',None)
     for key,value in patch.items():setattr(target,key,value)
-    if password:target.password_hash=hash_password(password)
+    if password:target.password_hash=await run_in_threadpool(hash_password,password)
     await db.commit();await db.refresh(target);return UserOut.model_validate(target)

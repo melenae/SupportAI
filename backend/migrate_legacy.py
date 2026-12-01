@@ -51,7 +51,16 @@ def main():
         db.add_all(InternalNote(id=r['id'],ticket_id=r['ticket_id'],body=r['body'],author=r['author'],created_at=dateval(r['created_at'])) for r in rows('notes'))
         db.add_all(ReturnRequest(id=r['id'],order_id=r['order_id'],reason=r['reason'],status=r['status'],created_at=dateval(r['created_at'])) for r in rows('returns'))
         db.add_all(RefundRequest(id=r['id'],order_id=r['order_id'],amount=r['amount'],reason=r['reason'],status=r['status'],approved_by=r['approved_by'],created_at=dateval(r['created_at'])) for r in rows('refunds'))
-        db.add_all(AgentSetting(key=r['key'],value=r['value']) for r in rows('settings'))
+        legacy_settings=rows('settings')
+        for r in legacy_settings:
+            value=r['value']
+            if r['key']=='enabled_tools':
+                try:
+                    enabled=set(json.loads(value or '[]'))
+                    enabled.update({'get_customer_orders','get_customer_subscription','create_refund_request'})
+                    value=json.dumps(sorted(enabled))
+                except (TypeError,ValueError):pass
+            db.add(AgentSetting(key=r['key'],value=value))
         db.commit()
         if engine.dialect.name=='postgresql':
             from sqlalchemy import text

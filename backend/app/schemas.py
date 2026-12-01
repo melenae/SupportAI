@@ -7,6 +7,11 @@ class LoginIn(BaseModel):
 class UserOut(BaseModel):
     id:str;email:str;name:str;role:str;is_active:bool
     model_config=ConfigDict(from_attributes=True)
+class UserCreate(BaseModel):
+    email:str=Field(min_length=5,max_length=320,pattern=r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+    name:str=Field(min_length=2,max_length=160)
+    password:str=Field(min_length=14,max_length=256)
+    role:Literal['admin','operator']='operator'
 class TicketCreate(BaseModel):
     customer_id:str;subject:str=Field(min_length=2,max_length=500);message:str=Field(min_length=1,max_length=12000)
 class TicketPatch(BaseModel):
@@ -15,6 +20,15 @@ class MessageIn(BaseModel):
     body:str=Field(min_length=1,max_length=12000);sender:Literal['operator','customer']='operator'
 class NoteIn(BaseModel): body:str=Field(min_length=1,max_length=5000)
 class AgentIn(BaseModel): ticket_id:str;message:str|None=None
+class AgentResult(BaseModel):
+    intent:str
+    category:Literal['Order Status','Shipping and Delivery','Returns and Refunds','Payments','Account Access','Product Information','Subscription','Technical Issue','Other']
+    priority:Literal['P1','P2','P3','P4']
+    confidence:float=Field(ge=0,le=1)
+    response:str
+    escalation_required:bool
+    escalation_reason:str|None
+    internal_summary:str
 class SearchIn(BaseModel): query:str=Field(min_length=2,max_length=2000);top_k:int|None=Field(default=None,ge=1,le=20);category:str|None=None
 class RefundIn(BaseModel): order_id:str;amount:float=Field(gt=0);reason:str=Field(min_length=3,max_length=2000)
 class ConfigPatch(BaseModel):
